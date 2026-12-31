@@ -10,20 +10,67 @@ import java.net.URL
 
 class GeminiAgentClient(private val apiKey: String) {
 
-    private val model = "gemini-2.0-flash"
+    // قائمة الموديلات التي سيجربها تلقائياً بالترتيب حتى يجد الموديل المتاح لمفتاحك
+    private val candidateModels = listOf(
+        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-pro",
+        "gemini-2.0-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-1.5-flash-latest",
+        "gemini-1.5-flash",
+        "gemini-1.5-pro"
+    )
+
+    private var workingModel: String? = null
+
+    private fun fetchAvailableModel(): String? {
+        return try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 10000
+            }
+            if (conn.responseCode in 200..299) {
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val models = JSONObject(text).optJSONArray("models") ?: return null
+                for (i in 0 until models.length()) {
+                    val m = models.getJSONObject(i)
+                    val name = m.optString("name").removePrefix("models/")
+                    val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+                    if (name.contains("flash") && methods.contains("generateContent")) {
+                        return name
+                    }
+                }
+                for (i in 0 until models.length()) {
+                    val m = models.getJSONObject(i)
+                    val name = m.optString("name").removePrefix("models/")
+                    val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+                    if (name.contains("gemini") && methods.contains("generateContent")) {
+                        return name
+                    }
+                }
+            } else {
+                conn.disconnect()
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun getNextAction(
         command: String,
         uiTree: String,
         history: List<String> = emptyList()
     ): JSONObject? = withContext(Dispatchers.IO) {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            connectTimeout = 20000
-            readTimeout = 30000
-            doOutput = true
+        val modelsToTry = if (workingModel != null) {
+            listOf(workingModel!!)
+        } else {
+            val autoModel = fetchAvailableModel()
+            if (autoModel != null) listOf(autoModel) + candidateModels else candidateModels
         }
 
         val recentHistory = history.takeLast(8).joinToString("\n")
@@ -66,34 +113,57 @@ class GeminiAgentClient(private val apiKey: String) {
             })
         }
 
-        OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+        var lastError = ""
+        for (model in modelsToTry) {
+            try {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    connectTimeout = 20000
+                    readTimeout = 30000
+                    doOutput = true
+                }
 
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val responseText = stream.bufferedReader().use { it.readText() }
-        conn.disconnect()
+                OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
 
-        if (code !in 200..299) {
-            throw Exception("API $code:${responseText.take(120)}")
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val responseText = stream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+
+                if (code == 404) {
+                    lastError = "404 ($model)"
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw Exception("API $code:${responseText.take(120)}")
+                }
+
+                workingModel = model
+                val root = JSONObject(responseText)
+                val rawText = root
+                    .optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    ?.trim()
+                    ?: return@withContext null
+
+                val cleaned = rawText
+                    .removePrefix("```json")
+                    .removePrefix("```")
+                    .removeSuffix("```")
+                    .trim()
+
+                return@withContext JSONObject(cleaned)
+            } catch (e: Exception) {
+                lastError = e.message ?: "Error"
+                if (!lastError.contains("404")) throw e
+            }
         }
-
-        val root = JSONObject(responseText)
-        val rawText = root
-            .optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optString("text")
-            ?.trim()
-            ?: return@withContext null
-
-        val cleaned = rawText
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
-
-        JSONObject(cleaned)
+        throw Exception("لا يوجد موديل متاح: $lastError")
     }
 }
