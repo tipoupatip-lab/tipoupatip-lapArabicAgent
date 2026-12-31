@@ -8,15 +8,15 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-class GeminiAgentClient(private val apiKey: String) {
+class GeminiAgentClient(apiKey: String) {
 
-    // قائمة الموديلات التي سيجربها تلقائياً بالترتيب حتى يجد الموديل المتاح لمفتاحك
+    private val cleanKey = apiKey.trim()
+
     private val candidateModels = listOf(
-        "gemini-2.5-flash-preview-05-20",
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-2.5-pro",
-        "gemini-2.0-flash-lite",
         "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
         "gemini-1.5-flash-latest",
         "gemini-1.5-flash",
         "gemini-1.5-pro"
@@ -26,7 +26,7 @@ class GeminiAgentClient(private val apiKey: String) {
 
     private fun fetchAvailableModel(): String? {
         return try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
@@ -109,14 +109,13 @@ class GeminiAgentClient(private val apiKey: String) {
             ))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.2)
-                put("responseMimeType", "application/json")
             })
         }
 
         var lastError = ""
         for (model in modelsToTry) {
             try {
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
@@ -137,7 +136,12 @@ class GeminiAgentClient(private val apiKey: String) {
                     continue
                 }
                 if (code !in 200..299) {
-                    throw Exception("API $code:${responseText.take(120)}")
+                    val errMsg = try {
+                        JSONObject(responseText).optJSONObject("error")?.optString("message") ?: responseText.take(150)
+                    } catch (_: Exception) {
+                        responseText.take(150)
+                    }
+                    throw Exception("API $code:$errMsg")
                 }
 
                 workingModel = model
@@ -152,11 +156,13 @@ class GeminiAgentClient(private val apiKey: String) {
                     ?.trim()
                     ?: return@withContext null
 
-                val cleaned = rawText
-                    .removePrefix("```json")
-                    .removePrefix("```")
-                    .removeSuffix("```")
-                    .trim()
+                val startIdx = rawText.indexOf('{')
+                val endIdx = rawText.lastIndexOf('}')
+                val cleaned = if (startIdx != -1 && endIdx > startIdx) {
+                    rawText.substring(startIdx, endIdx + 1)
+                } else {
+                    rawText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                }
 
                 return@withContext JSONObject(cleaned)
             } catch (e: Exception) {
