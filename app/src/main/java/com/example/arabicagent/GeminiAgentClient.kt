@@ -13,12 +13,11 @@ class GeminiAgentClient(apiKey: String) {
     private val cleanKey = apiKey.trim()
 
     private val candidateModels = listOf(
-        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
+        "gemini-2.5-flash",
         "gemini-2.0-flash-lite",
-        "gemini-1.5-flash",
-        "gemini-1.5-pro"
+        "gemini-2.0-flash",
+        "gemini-1.5-flash"
     )
 
     private var workingModel: String? = null
@@ -37,8 +36,8 @@ class GeminiAgentClient(apiKey: String) {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 10000
+                connectTimeout = 8000
+                readTimeout = 8000
             }
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
@@ -49,14 +48,6 @@ class GeminiAgentClient(apiKey: String) {
                     val name = m.optString("name").removePrefix("models/")
                     val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
                     if (isTextModel(name, methods) && name.contains("flash")) {
-                        result.add(name)
-                    }
-                }
-                for (i in 0 until models.length()) {
-                    val m = models.getJSONObject(i)
-                    val name = m.optString("name").removePrefix("models/")
-                    val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-                    if (isTextModel(name, methods) && !result.contains(name)) {
                         result.add(name)
                     }
                 }
@@ -75,38 +66,47 @@ class GeminiAgentClient(apiKey: String) {
         history: List<String> = emptyList()
     ): JSONObject? = withContext(Dispatchers.IO) {
         val modelsToTry = if (workingModel != null) {
-            listOf(workingModel!!)
+            val auto = listOf(workingModel!!) + candidateModels
+            auto.distinct()
         } else {
-            val autoModels = fetchAvailableModels()
-            (candidateModels + autoModels).distinct()
+            (candidateModels + fetchAvailableModels()).distinct()
         }
 
-        val recentHistory = history.takeLast(8).joinToString("\n")
+        val recentHistory = history.takeLast(10).joinToString("\n")
         val prompt = """
-            أنت وكيل تحكم ذكي لهاتف أندرويد باللغة العربية.
-            مهمة المستخدم الكاملة: "$command"
+            أنت وكيل تحكم ذكي وفائق السرعة لهاتف أندرويد.
+            أمر المستخدم: "$command"
             
-            الخطوات التي نفذتها سابقاً (لا تكرر خطوة ناجحة بدون سبب):
+            مهم جداً - فهم اللغة والأخطاء الإملائية:
+            - افهم العربية، الدارجة الجزائرية، الفرنسية، الإنجليزية، والأخطاء الإملائية أو الكلمات غير المكتملة!
+            - أمثلة: "يوتو" أو "يوتوب" أو "yt" تعني YouTube. "فيس" تعني Facebook. "انستا" تعني Instagram. "واتس" تعني WhatsApp. "بيس" تعني eFootball. "كروم" تعني Chrome.
+            
+            الخطوات المنفذة سابقاً:
             $recentHistory
             
             عناصر الشاشة الحالية (مع إحداثياتها x, y):
             $uiTree
             
-            أجب بكائن JSON واحد فقط (بدون أي نص خارج JSON) يمثل الخطوة التالية الدقيقة:
-            الإجراءات المتاحة:
-            1) نقرة عادية: {"action":"tap","x":540,"y":1200,"reason":"سبب قصير بالعربية"}
-            2) ضغط مطوّل (للسرعة أو التثبيت في الألعاب أو القوائم): {"action":"long_press","x":900,"y":1700,"duration":1500,"reason":"ضغط مطوّل"}
-            3) سحب أو تحريك عصا التحكم (مثلاً التقدم في بيس): {"action":"swipe","x1":250,"y1":1700,"x2":450,"y2":1700,"duration":1200,"reason":"التقدم للأمام"}
-            4) كتابة نص في خانة البحث: {"action":"type","text":"الأستاذ عبد الكريم","reason":"كتابة اسم القناة"}
-            5) زر رجوع: {"action":"back","reason":"رجوع"}
-            6) زر الشاشة الرئيسية: {"action":"home","reason":"الذهاب للرئيسية"}
-            7) انتظار (أثناء تحميل فيديو أو مباراة): {"action":"wait","ms":2500,"reason":"انتظار التحميل"}
-            8) إنهاء فقط عندما تكتمل المهمة بالكامل فعلياً: {"action":"done","message":"تم تنفيذ المهمة"}
+            أجب بكائن JSON واحد فقط (بدون أي نص خارج JSON):
+            1) فتح تطبيق فوراً وبسرعة (الأولوية القصوى إذا لم تكن داخل التطبيق المطلوب):
+               {"action":"launch_app","package":"com.google.android.youtube","app_name":"YouTube","reason":"فتح التطبيق مباشرة"}
+               (استخدم اسم الحزمة الصحيح مثل: com.google.android.youtube, com.facebook.katana, com.whatsapp, com.instagram.android, com.android.chrome, jp.konami.pesam, com.zhiliaoapp.musically)
+            2) نقرة عادية: {"action":"tap","x":540,"y":1200,"reason":"سبب قصير"}
+            3) ضغط مطوّل: {"action":"long_press","x":900,"y":1700,"duration":1200,"reason":"ضغط مطوّل"}
+            4) سحب: {"action":"swipe","x1":500,"y1":1500,"x2":500,"y2":500,"duration":600,"reason":"سحب"}
+            5) كتابة نص في خانة البحث: {"action":"type","text":"النص المطلوب","reason":"كتابة البحث"}
+            6) زر رجوع: {"action":"back","reason":"رجوع"}
+            7) الشاشة الرئيسية: {"action":"home","reason":"الرئيسية"}
+            8) انتظار (لتحميل صفحة أو عداد إعلان): {"action":"wait","ms":2000,"reason":"انتظار"}
+            9) إنهاء المهمة فقط عند التحقق الكامل من إنجازها فعلياً: {"action":"done","message":"تم تنفيذ المهمة بالكامل"}
             
-            مهم جداً:
-            - إذا لم تكن داخل التطبيق المطلوب (مثل يوتيوب)، ابحث عن أيقونته في الشاشة واضغط عليها أو استخدم الإحداثيات الظاهرة.
-            - إذا كان المطلوب فتح فيديو معين، اكتب اسم القناة/الدرس بعد الضغط على شريط البحث، ثم اختر النتيجة المناسبة، ولا ترسل "done" إلا بعد فتح الفيديو فعلياً.
-            - في الألعاب مثل eFootball/بيس، استخدم "long_press" للسرعة أو "swipe" بمدة duration من 800 إلى 1800ms للتحرك.
+            قواعد حاسمة (لا تخالفها أبداً):
+            - ممنوع تماماً إرسال "done" إذا لم ترَ دليلاً حقيقياً في الشاشة الحالية على اكتمال كل أجزاء الأمر!
+            - إذا طلب المستخدم فتح تطبيق فقط، لا ترسل "done" إلا بعد أن تتأكد من عناصر الشاشة أن التطبيق فتح فعلاً.
+            - إذا ظهر إعلان:
+              * إذا كان هناك عداد ثوانٍ، استخدم "wait" بمدة 2500ms.
+              * إذا ظهر زر إغلاق أو تخطي ("X", "Skip", "Close", "تخطي", "إغلاق", "No thanks", "Not now") اضغط عليه فوراً.
+              * إذا نقلك الإعلان إلى متجر Google Play، استخدم "back" فوراً للعودة ثم أكمل المهمة.
         """.trimIndent()
 
         val body = JSONObject().apply {
@@ -116,7 +116,7 @@ class GeminiAgentClient(apiKey: String) {
                 ))
             ))
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.2)
+                put("temperature", 0.1)
             })
         }
 
@@ -127,8 +127,8 @@ class GeminiAgentClient(apiKey: String) {
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
-                    connectTimeout = 20000
-                    readTimeout = 30000
+                    connectTimeout = 15000
+                    readTimeout = 20000
                     doOutput = true
                 }
 
@@ -139,7 +139,8 @@ class GeminiAgentClient(apiKey: String) {
                 val responseText = stream.bufferedReader().use { it.readText() }
                 conn.disconnect()
 
-                if (code == 404 || code == 400) {
+                // تجاوز تلقائي عند عدم توفر الموديل أو ضغط الخادم المؤقت 503 أو 429
+                if (code == 404 || code == 400 || code == 503 || code == 429) {
                     lastError = "$code ($model)"
                     continue
                 }
@@ -175,9 +176,11 @@ class GeminiAgentClient(apiKey: String) {
                 return@withContext JSONObject(cleaned)
             } catch (e: Exception) {
                 lastError = e.message ?: "Error"
-                if (!lastError.contains("404") && !lastError.contains("400")) throw e
+                if (!lastError.contains("404") && !lastError.contains("400") && !lastError.contains("503") && !lastError.contains("429")) {
+                    throw e
+                }
             }
         }
-        throw Exception("لا يوجد موديل نصي متاح: $lastError")
+        throw Exception("الخدمة مشغولة حالياً: $lastError")
     }
 }
