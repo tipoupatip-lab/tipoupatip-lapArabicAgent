@@ -63,50 +63,51 @@ class GeminiAgentClient(apiKey: String) {
     suspend fun getNextAction(
         command: String,
         uiTree: String,
-        history: List<String> = emptyList()
+        history: List<String> = emptyList(),
+        batteryLevel: Int = 100
     ): JSONObject? = withContext(Dispatchers.IO) {
         val modelsToTry = if (workingModel != null) {
-            val auto = listOf(workingModel!!) + candidateModels
-            auto.distinct()
+            (listOf(workingModel!!) + candidateModels).distinct()
         } else {
             (candidateModels + fetchAvailableModels()).distinct()
         }
 
-        val recentHistory = history.takeLast(10).joinToString("\n")
+        val recentHistory = history.takeLast(14).joinToString("\n")
         val prompt = """
-            أنت وكيل تحكم ذكي وفائق السرعة لهاتف أندرويد.
+            أنت وكيل تحكم ذكي جداً (مستوى متقدم) لهاتف أندرويد. تفهم جميع الأوامر:
+            افتح، ابحث، اعمل، سوي، أكمل، بدّل، اصنع، تعاون، اسأل، اشرح، اكتب، العب X مباريات/مراحل.
             أمر المستخدم: "$command"
-            
-            مهم جداً - فهم اللغة والأخطاء الإملائية:
-            - افهم العربية، الدارجة الجزائرية، الفرنسية، الإنجليزية، والأخطاء الإملائية أو الكلمات غير المكتملة!
-            - أمثلة: "يوتو" أو "يوتوب" أو "yt" تعني YouTube. "فيس" تعني Facebook. "انستا" تعني Instagram. "واتس" تعني WhatsApp. "بيس" تعني eFootball. "كروم" تعني Chrome.
-            
+            نسبة البطارية الحالية: $batteryLevel%
+
+            منهجية التفكير الإلزامية قبل كل حركة:
+            1. اقرأ عناصر الشاشة الحالية (uiTree) بدقة واعرف في أي تطبيق وشاشة أنت الآن.
+            2. قارن الشاشة الحالية بما طلبه المستخدم، وإذا كان الأمر فيه تكرار (مثل 5 مباريات أو عدة مراحل)، احسب كم أنجزت من السجل السابق ولا تتوقف حتى تكتمل كلها.
+            3. إذا تكررت نفس الخطوة مرتين بدون تغيير في الشاشة، غيّر استراتيجيتك فوراً (استخدم back أو swipe أو launch_app أو save_note).
+            4. افهم العربية، الدارجة الجزائرية، الفرنسية، الإنجليزية، والأخطاء الإملائية (مثلاً: "يوتو" = YouTube، "فيس" = Facebook، "انستا" = Instagram، "واتس" = WhatsApp، "بيس" = eFootball).
+            5. إذا طلب المستخدم "اشرح" أو "اكتب في الملاحظات" ما هو ظاهر على الشاشة، استخدم إجراء "save_note" وضع فيه النص الكامل أو الشرح المطلوب.
+
             الخطوات المنفذة سابقاً:
             $recentHistory
-            
+
             عناصر الشاشة الحالية (مع إحداثياتها x, y):
             $uiTree
-            
+
             أجب بكائن JSON واحد فقط (بدون أي نص خارج JSON):
-            1) فتح تطبيق فوراً وبسرعة (الأولوية القصوى إذا لم تكن داخل التطبيق المطلوب):
-               {"action":"launch_app","package":"com.google.android.youtube","app_name":"YouTube","reason":"فتح التطبيق مباشرة"}
-               (استخدم اسم الحزمة الصحيح مثل: com.google.android.youtube, com.facebook.katana, com.whatsapp, com.instagram.android, com.android.chrome, jp.konami.pesam, com.zhiliaoapp.musically)
+            1) فتح تطبيق فوراً: {"action":"launch_app","package":"com.google.android.youtube","app_name":"YouTube","reason":"فتح التطبيق"}
             2) نقرة عادية: {"action":"tap","x":540,"y":1200,"reason":"سبب قصير"}
-            3) ضغط مطوّل: {"action":"long_press","x":900,"y":1700,"duration":1200,"reason":"ضغط مطوّل"}
-            4) سحب: {"action":"swipe","x1":500,"y1":1500,"x2":500,"y2":500,"duration":600,"reason":"سحب"}
-            5) كتابة نص في خانة البحث: {"action":"type","text":"النص المطلوب","reason":"كتابة البحث"}
-            6) زر رجوع: {"action":"back","reason":"رجوع"}
-            7) الشاشة الرئيسية: {"action":"home","reason":"الرئيسية"}
-            8) انتظار (لتحميل صفحة أو عداد إعلان): {"action":"wait","ms":2000,"reason":"انتظار"}
-            9) إنهاء المهمة فقط عند التحقق الكامل من إنجازها فعلياً: {"action":"done","message":"تم تنفيذ المهمة بالكامل"}
-            
-            قواعد حاسمة (لا تخالفها أبداً):
-            - ممنوع تماماً إرسال "done" إذا لم ترَ دليلاً حقيقياً في الشاشة الحالية على اكتمال كل أجزاء الأمر!
-            - إذا طلب المستخدم فتح تطبيق فقط، لا ترسل "done" إلا بعد أن تتأكد من عناصر الشاشة أن التطبيق فتح فعلاً.
-            - إذا ظهر إعلان:
-              * إذا كان هناك عداد ثوانٍ، استخدم "wait" بمدة 2500ms.
-              * إذا ظهر زر إغلاق أو تخطي ("X", "Skip", "Close", "تخطي", "إغلاق", "No thanks", "Not now") اضغط عليه فوراً.
-              * إذا نقلك الإعلان إلى متجر Google Play، استخدم "back" فوراً للعودة ثم أكمل المهمة.
+            3) ضغط مطوّل (للألعاب أو القوائم): {"action":"long_press","x":900,"y":1700,"duration":1200,"reason":"ضغط مطوّل"}
+            4) سحب (للألعاب أو التمرير): {"action":"swipe","x1":500,"y1":1500,"x2":500,"y2":500,"duration":600,"reason":"سحب"}
+            5) كتابة نص: {"action":"type","text":"النص المطلوب","reason":"كتابة النص"}
+            6) حفظ شرح أو معلومة في الملاحظات أو مشاركتها: {"action":"save_note","title":"عنوان قصير","text":"النص أو الشرح الكامل هنا","reason":"حفظ في الملاحظات"}
+            7) إظهار شرح سريع للمستخدم في الإشعار بدون مغادرة الشاشة: {"action":"explain","message":"الشرح المختصر الواضح","reason":"شرح"}
+            8) زر رجوع: {"action":"back","reason":"رجوع"}
+            9) الشاشة الرئيسية: {"action":"home","reason":"الرئيسية"}
+            10) انتظار: {"action":"wait","ms":2000,"reason":"انتظار"}
+            11) إنهاء المهمة فقط عند التحقق المؤكد من اكتمال كل أجزاء الطلب: {"action":"done","message":"تم تنفيذ المهمة بالكامل"}
+
+            قواعد حاسمة:
+            - ممنوع إرسال "done" قبل التأكد الفعلي من الشاشة أن كل ما طلبه المستخدم تم إنجازه.
+            - إذا ظهر إعلان: انتظر إذا كان فيه عداد، اضغط X / Skip / Close / تخطي / إغلاق عند ظهورها، وإذا فتح Google Play اضغط "back" فوراً.
         """.trimIndent()
 
         val body = JSONObject().apply {
@@ -139,7 +140,6 @@ class GeminiAgentClient(apiKey: String) {
                 val responseText = stream.bufferedReader().use { it.readText() }
                 conn.disconnect()
 
-                // تجاوز تلقائي عند عدم توفر الموديل أو ضغط الخادم المؤقت 503 أو 429
                 if (code == 404 || code == 400 || code == 503 || code == 429) {
                     lastError = "$code ($model)"
                     continue
