@@ -139,7 +139,6 @@ class AgentForegroundService : Service() {
             gravity = Gravity.END
         }
 
-        // زر الإرسال الذي ينزل للأسفل من خلف الكبسولة
         sendBtn = TextView(this).apply {
             text = "إرسال"
             setTextColor(Color.WHITE)
@@ -166,7 +165,6 @@ class AgentForegroundService : Service() {
             }
         }
 
-        // الكبسولة (دائرة تتمدد أفقياً)
         pillContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -229,7 +227,6 @@ class AgentForegroundService : Service() {
             y = 500
         }
 
-        // دعم سحب الدائرة لأي مكان عند إغلاقها
         var initialY = 0
         var initialTouchY = 0f
         circleIconView?.setOnTouchListener { _, event ->
@@ -322,12 +319,12 @@ class AgentForegroundService : Service() {
         isRunning = true
         circleIconView?.setRunningState(true)
         val client = GeminiAgentClient(apiKey)
+        val history = mutableListOf<String>()
 
         scope.launch {
             var step = 0
             while (isRunning) {
                 step++
-                updateNotification("خطوة $step: جاري التنفيذ...")
                 val service = AgentAccessibilityService.instance
                 if (service == null) {
                     updateNotification("خطأ: فعّل إمكانية الوصول")
@@ -336,19 +333,25 @@ class AgentForegroundService : Service() {
 
                 val uiTree = service.dumpUiTree()
                 val action = try {
-                    client.getNextAction(command, uiTree)
+                    client.getNextAction(command, uiTree, history)
                 } catch (e: Exception) {
                     updateNotification("خطأ: ${e.message}")
-                    delay(2000)
+                    delay(2500)
                     continue
                 }
 
                 if (action == null) {
+                    updateNotification("خطوة $step: رد فارغ من Gemini")
                     delay(1500)
                     continue
                 }
 
-                when (action.optString("action")) {
+                val act = action.optString("action")
+                val reason = action.optString("reason", act)
+                updateNotification("خطوة $step: $reason")
+                history.add("$step) $act: $reason")
+
+                when (act) {
                     "tap" -> {
                         val x = action.optDouble("x", 0.0).toFloat()
                         val y = action.optDouble("y", 0.0).toFloat()
@@ -357,24 +360,37 @@ class AgentForegroundService : Service() {
                         delay(200)
                         service.performTap(x, y)
                     }
+                    "long_press" -> {
+                        val x = action.optDouble("x", 0.0).toFloat()
+                        val y = action.optDouble("y", 0.0).toFloat()
+                        val duration = action.optLong("duration", 1200L)
+                        cursor2?.visibility = View.GONE
+                        moveCursor(cursor1, cursor1Params, x, y)
+                        delay(150)
+                        service.performLongPress(x, y, duration)
+                        delay(duration)
+                    }
                     "swipe" -> {
                         val x1 = action.optDouble("x1").toFloat()
                         val y1 = action.optDouble("y1").toFloat()
                         val x2 = action.optDouble("x2").toFloat()
                         val y2 = action.optDouble("y2").toFloat()
+                        val duration = action.optLong("duration", 600L)
                         cursor2?.visibility = View.VISIBLE
                         moveCursor(cursor1, cursor1Params, x1, y1)
                         moveCursor(cursor2, cursor2Params, x2, y2)
-                        delay(250)
-                        service.performSwipe(x1, y1, x2, y2)
-                        delay(300)
+                        delay(200)
+                        service.performSwipe(x1, y1, x2, y2, duration)
+                        delay(duration + 150)
                         cursor2?.visibility = View.GONE
                     }
-                    "type" -> service.inputText(action.optString("text"))
+                    "type" -> {
+                        service.inputText(action.optString("text"))
+                    }
                     "back" -> service.pressBack()
                     "home" -> service.pressHome()
                     "wait" -> {
-                        val ms = action.optLong("ms", 3000L)
+                        val ms = action.optLong("ms", 2500L)
                         updateNotification("انتظار ${ms / 1000} ثانية...")
                         delay(ms)
                     }
@@ -383,7 +399,7 @@ class AgentForegroundService : Service() {
                         break
                     }
                 }
-                delay(1500)
+                delay(1200)
             }
             isRunning = false
             cursor2?.visibility = View.GONE
@@ -419,7 +435,6 @@ class AgentForegroundService : Service() {
         } catch (_: Exception) {}
     }
 
-    // رسم مؤشر السهم الأزرق والأبيض بحد أسود
     private class ArrowCursorView(context: android.content.Context) : View(context) {
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E0F7FF")
@@ -454,7 +469,6 @@ class AgentForegroundService : Service() {
         }
     }
 
-    // رسم الدائرة مع مربع التوقف وسطها أثناء العمل
     private class CircleButtonView(context: android.content.Context) : View(context) {
         private var running = false
         private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
