@@ -21,7 +21,7 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // يُستدعى عند حدوث تغييرات في الشاشة
+        // يستدعى عند حدوث تغييرات في الشاشة
     }
 
     override fun onInterrupt() {}
@@ -46,13 +46,28 @@ class AgentAccessibilityService : AccessibilityService() {
         }, null)
     }
 
+    fun performLongPress(x: Float, y: Float, durationMs: Long = 1000L, callback: ((Boolean) -> Unit)? = null) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(300L, 5000L)))
+            .build()
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                callback?.invoke(true)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                callback?.invoke(false)
+            }
+        }, null)
+    }
+
     fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, duration: Long = 350, callback: ((Boolean) -> Unit)? = null) {
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration.coerceIn(150L, 5000L)))
             .build()
         dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -82,17 +97,22 @@ class AgentAccessibilityService : AccessibilityService() {
         return "[" + list.joinToString(",") + "]"
     }
 
-    private fun traverse(node: AccessibilityNodeInfo?, out: MutableList<String>) {
+    private fun traverse(node: AccessibilityNodeInfo?, list: MutableList<String>) {
         if (node == null) return
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
         val text = node.text?.toString()?.replace("\"", "'") ?: ""
         val desc = node.contentDescription?.toString()?.replace("\"", "'") ?: ""
-        if (text.isNotEmpty() || desc.isNotEmpty() || node.isClickable || node.isEditable) {
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            out.add("""{"text":"$text","desc":"$desc","clickable":${node.isClickable},"editable":${node.isEditable},"bounds":[${rect.left},${rect.top},${rect.right},${rect.bottom}]}""")
+        if (text.isNotEmpty() || desc.isNotEmpty() || node.isClickable) {
+            val label = if (text.isNotEmpty()) text else desc
+            val cx = rect.centerX()
+            val cy = rect.centerY()
+            if (cx > 0 && cy > 0) {
+                list.add("{\"t\":\"$label\",\"x\":$cx,\"y\":$cy}")
+            }
         }
         for (i in 0 until node.childCount) {
-            traverse(node.getChild(i), out)
+            traverse(node.getChild(i), list)
         }
     }
 }
