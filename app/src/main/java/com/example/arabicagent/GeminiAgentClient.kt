@@ -10,7 +10,7 @@ import java.net.URL
 
 class GeminiAgentClient(private val apiKey: String) {
 
-    private val model = "gemini-2.5-flash"
+    private val model = "gemini-2.0-flash"
 
     suspend fun getNextAction(
         command: String,
