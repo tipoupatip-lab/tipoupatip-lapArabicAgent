@@ -17,14 +17,22 @@ class GeminiAgentClient(apiKey: String) {
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
-        "gemini-1.5-flash-latest",
         "gemini-1.5-flash",
         "gemini-1.5-pro"
     )
 
     private var workingModel: String? = null
 
-    private fun fetchAvailableModel(): String? {
+    private fun isTextModel(name: String, methods: String): Boolean {
+        val lower = name.lowercase()
+        val banned = listOf("image", "tts", "audio", "whisper", "embedding", "live", "veo", "imagen", "robotics", "computer-use")
+        return methods.contains("generateContent") &&
+            lower.contains("gemini") &&
+            banned.none { lower.contains(it) }
+    }
+
+    private fun fetchAvailableModels(): List<String> {
+        val result = mutableListOf<String>()
         return try {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -35,29 +43,29 @@ class GeminiAgentClient(apiKey: String) {
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
-                val models = JSONObject(text).optJSONArray("models") ?: return null
+                val models = JSONObject(text).optJSONArray("models") ?: return result
                 for (i in 0 until models.length()) {
                     val m = models.getJSONObject(i)
                     val name = m.optString("name").removePrefix("models/")
                     val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-                    if (name.contains("flash") && methods.contains("generateContent")) {
-                        return name
+                    if (isTextModel(name, methods) && name.contains("flash")) {
+                        result.add(name)
                     }
                 }
                 for (i in 0 until models.length()) {
                     val m = models.getJSONObject(i)
                     val name = m.optString("name").removePrefix("models/")
                     val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-                    if (name.contains("gemini") && methods.contains("generateContent")) {
-                        return name
+                    if (isTextModel(name, methods) && !result.contains(name)) {
+                        result.add(name)
                     }
                 }
             } else {
                 conn.disconnect()
             }
-            null
+            result
         } catch (_: Exception) {
-            null
+            result
         }
     }
 
@@ -69,8 +77,8 @@ class GeminiAgentClient(apiKey: String) {
         val modelsToTry = if (workingModel != null) {
             listOf(workingModel!!)
         } else {
-            val autoModel = fetchAvailableModel()
-            if (autoModel != null) listOf(autoModel) + candidateModels else candidateModels
+            val autoModels = fetchAvailableModels()
+            (candidateModels + autoModels).distinct()
         }
 
         val recentHistory = history.takeLast(8).joinToString("\n")
@@ -131,8 +139,8 @@ class GeminiAgentClient(apiKey: String) {
                 val responseText = stream.bufferedReader().use { it.readText() }
                 conn.disconnect()
 
-                if (code == 404) {
-                    lastError = "404 ($model)"
+                if (code == 404 || code == 400) {
+                    lastError = "$code ($model)"
                     continue
                 }
                 if (code !in 200..299) {
@@ -167,9 +175,9 @@ class GeminiAgentClient(apiKey: String) {
                 return@withContext JSONObject(cleaned)
             } catch (e: Exception) {
                 lastError = e.message ?: "Error"
-                if (!lastError.contains("404")) throw e
+                if (!lastError.contains("404") && !lastError.contains("400")) throw e
             }
         }
-        throw Exception("لا يوجد موديل متاح: $lastError")
+        throw Exception("لا يوجد موديل نصي متاح: $lastError")
     }
 }
