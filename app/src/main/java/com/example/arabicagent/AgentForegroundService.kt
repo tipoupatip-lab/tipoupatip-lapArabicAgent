@@ -260,7 +260,7 @@ class AgentForegroundService : Service() {
         windowManager?.updateViewLayout(bubbleRoot, bubbleParams)
 
         ValueAnimator.ofInt(startW, endW).apply {
-            duration = 260
+            duration = 220
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val lp = pillContainer?.layoutParams
@@ -276,8 +276,8 @@ class AgentForegroundService : Service() {
         sendBtn?.animate()
             ?.translationY(0f)
             ?.alpha(1f)
-            ?.setStartDelay(140)
-            ?.setDuration(220)
+            ?.setStartDelay(100)
+            ?.setDuration(180)
             ?.start()
     }
 
@@ -293,14 +293,14 @@ class AgentForegroundService : Service() {
         sendBtn?.animate()
             ?.translationY(-40 * density)
             ?.alpha(0f)
-            ?.setDuration(150)
+            ?.setDuration(120)
             ?.withEndAction { sendBtn?.visibility = View.GONE }
             ?.start()
 
         commandInput?.visibility = View.GONE
 
         ValueAnimator.ofInt(startW, endW).apply {
-            duration = 240
+            duration = 200
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val lp = pillContainer?.layoutParams
@@ -336,13 +336,13 @@ class AgentForegroundService : Service() {
                     client.getNextAction(command, uiTree, history)
                 } catch (e: Exception) {
                     updateNotification("خطأ: ${e.message}")
-                    delay(2500)
+                    delay(1500)
                     continue
                 }
 
                 if (action == null) {
                     updateNotification("خطوة $step: رد فارغ من Gemini")
-                    delay(1500)
+                    delay(800)
                     continue
                 }
 
@@ -352,12 +352,23 @@ class AgentForegroundService : Service() {
                 history.add("$step) $act: $reason")
 
                 when (act) {
+                    "launch_app" -> {
+                        val pkg = action.optString("package")
+                        val appName = action.optString("app_name")
+                        val launched = launchAppSmart(pkg, appName)
+                        if (launched) {
+                            history.add("تم فتح التطبيق: $appName ($pkg)")
+                        } else {
+                            history.add("لم أجد التطبيق: $appName ($pkg)، سأبحث عنه في الشاشة")
+                        }
+                        delay(800)
+                    }
                     "tap" -> {
                         val x = action.optDouble("x", 0.0).toFloat()
                         val y = action.optDouble("y", 0.0).toFloat()
                         cursor2?.visibility = View.GONE
                         moveCursor(cursor1, cursor1Params, x, y)
-                        delay(200)
+                        delay(80)
                         service.performTap(x, y)
                     }
                     "long_press" -> {
@@ -366,7 +377,7 @@ class AgentForegroundService : Service() {
                         val duration = action.optLong("duration", 1200L)
                         cursor2?.visibility = View.GONE
                         moveCursor(cursor1, cursor1Params, x, y)
-                        delay(150)
+                        delay(80)
                         service.performLongPress(x, y, duration)
                         delay(duration)
                     }
@@ -379,9 +390,9 @@ class AgentForegroundService : Service() {
                         cursor2?.visibility = View.VISIBLE
                         moveCursor(cursor1, cursor1Params, x1, y1)
                         moveCursor(cursor2, cursor2Params, x2, y2)
-                        delay(200)
+                        delay(80)
                         service.performSwipe(x1, y1, x2, y2, duration)
-                        delay(duration + 150)
+                        delay(duration + 80)
                         cursor2?.visibility = View.GONE
                     }
                     "type" -> {
@@ -390,7 +401,7 @@ class AgentForegroundService : Service() {
                     "back" -> service.pressBack()
                     "home" -> service.pressHome()
                     "wait" -> {
-                        val ms = action.optLong("ms", 2500L)
+                        val ms = action.optLong("ms", 2000L)
                         updateNotification("انتظار ${ms / 1000} ثانية...")
                         delay(ms)
                     }
@@ -399,11 +410,39 @@ class AgentForegroundService : Service() {
                         break
                     }
                 }
-                delay(1200)
+                delay(550)
             }
             isRunning = false
             cursor2?.visibility = View.GONE
             circleIconView?.setRunningState(false)
+        }
+    }
+
+    private fun launchAppSmart(packageName: String, appName: String): Boolean {
+        return try {
+            val pm = packageManager
+            val directIntent = if (packageName.isNotBlank()) pm.getLaunchIntentForPackage(packageName) else null
+            if (directIntent != null) {
+                directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(directIntent)
+                return true
+            }
+            val query = appName.lowercase()
+            val apps = pm.getInstalledApplications(0)
+            for (app in apps) {
+                val label = pm.getApplicationLabel(app).toString().lowercase()
+                if (query.isNotBlank() && (label.contains(query) || query.contains(label))) {
+                    val intent = pm.getLaunchIntentForPackage(app.packageName)
+                    if (intent != null) {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        return true
+                    }
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
         }
     }
 
